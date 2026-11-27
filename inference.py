@@ -296,6 +296,9 @@ def predict_multi_model(image_path_or_pil, generate_gradcam=True, save_to_db=Tru
             notes=notes
         )
 
+    import gc
+    gc.collect()
+
     return {
         "models": results,
         "consensus": consensus_summary,

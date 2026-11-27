@@ -8,8 +8,20 @@ import os
 from pathlib import Path
 import torch
 
-# Fix for OpenMP multiple runtime error on Windows
+# Fix for OpenMP multiple runtime error on Windows and Cloud 512MB RAM limits
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+
+# Limit PyTorch to single-thread execution to prevent memory explosion on cloud free tiers
+torch.set_num_threads(1)
+try:
+    torch.set_num_interop_threads(1)
+except Exception:
+    pass
 
 # Base directories
 BASE_DIR = Path(__file__).resolve().parent

@@ -154,4 +154,11 @@ def generate_and_save_gradcam(model, input_tensor, original_image, output_path, 
         return str(output_path), heatmap
     finally:
         cam_engine.remove_hooks()
+        try:
+            if hasattr(model, 'zero_grad'):
+                model.zero_grad(set_to_none=True)
+            import gc
+            gc.collect()
+        except Exception:
+            pass
 
