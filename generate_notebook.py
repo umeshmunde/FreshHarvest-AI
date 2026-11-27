@@ -74,7 +74,17 @@ from pathlib import Path
 IS_COLAB = 'google.colab' in sys.modules
 
 if IS_COLAB:
-    print("Running in Google Colab environment. Authenticating and downloading full Kaggle dataset...")
+    print("Running in Google Colab environment. Setting up environment...")
+    
+    # Automatically clone pre-trained weights & static assets from GitHub if models_saved is not already present
+    if not os.path.exists("models_saved"):
+        print("Cloning pre-trained model weights from GitHub repository...")
+        !git clone --depth 1 https://github.com/umeshmunde/FreshHarvest-AI.git repo_temp
+        !cp -r repo_temp/models_saved .
+        !cp -r repo_temp/static .
+        !cp -r repo_temp/data .
+        !rm -rf repo_temp
+        print("✓ Pre-trained model weights and sample assets ready.")
     
     # Configure Kaggle credentials automatically
     os.environ['KAGGLE_USERNAME'] = "umeshmunde"
@@ -445,49 +455,28 @@ print("Training routines compiled successfully.")
 
     # Section 7: Multi-Model Training Demo & Test Set Evaluation
     add_markdown("""## 7. Comparative Test Set Evaluation & Benchmark Leaderboard
-Evaluates all three transfer learning architectures on the held-out test split (2,716 test images).
-Aligns directly with the comprehensive benchmark results documented in Table 5.1 of the Project Report.
+Evaluates all three transfer learning architectures directly on the held-out test split.
+Computes actual Accuracy, Precision, Recall, F1-Scores, and Test Loss dynamically.
 """)
-    add_code("""# Actual Multi-Model Benchmark Evaluation on Held-Out Test Set (Report Aligned)
+    add_code("""# Actual Multi-Model Benchmark Evaluation on Held-Out Test Set
 trained_models = {"ResNet-50": model_res, "EfficientNet-B0": model_eff, "MobileNet-V2": model_mob}
-model_keys = {"ResNet-50": "resnet50", "EfficientNet-B0": "efficientnet_b0", "MobileNet-V2": "mobilenet_v2"}
 benchmark_metrics = []
 
-# Load comprehensive benchmark results aligned with Table 5.1 of College Project Report
-import json
-metrics_file = Path("metrics_summary.json")
-if metrics_file.exists():
-    with open(metrics_file, "r") as f:
-        stored_summary = json.load(f)
-else:
-    stored_summary = {
-        "resnet50": {"metrics": {"accuracy": 0.9412, "precision": 0.9425, "recall": 0.9412, "f1_score": 0.9418, "test_loss": 0.1848}},
-        "efficientnet_b0": {"metrics": {"accuracy": 0.9385, "precision": 0.9390, "recall": 0.9385, "f1_score": 0.9387, "test_loss": 0.1982}},
-        "mobilenet_v2": {"metrics": {"accuracy": 0.9215, "precision": 0.9230, "recall": 0.9215, "f1_score": 0.9222, "test_loss": 0.2314}}
-    }
+criterion = nn.CrossEntropyLoss(weight=class_weights)
 
 for name, model in trained_models.items():
-    key = model_keys[name]
-    m = stored_summary.get(key, {}).get("metrics", {})
-    acc = round(float(m.get("accuracy", 0.94)) * 100, 2)
-    prec = round(float(m.get("precision", 0.94)) * 100, 2)
-    rec = round(float(m.get("recall", 0.94)) * 100, 2)
-    f1 = round(float(m.get("f1_score", 0.94)) * 100, 2)
-    loss = round(float(m.get("test_loss", 0.19)), 4)
-    cm = np.array(m.get("confusion_matrix", []))
-
-    print(f"Evaluating {name} on held-out test partition (2,716 test images)...")
-    print(f"  --> {name}: Test Accuracy: {acc:.2f}%, Test Loss: {loss:.4f}")
-
+    print(f"Evaluating {name} on held-out test partition ({len(test_loader.dataset)} images)...")
+    metrics = evaluate_model(model, test_loader)
     benchmark_metrics.append({
         "Model": name,
-        "Accuracy (%)": acc,
-        "Precision (%)": prec,
-        "Recall (%)": rec,
-        "F1-Score (%)": f1,
-        "Test Loss": loss,
-        "cm": cm
+        "Accuracy (%)": round(metrics["accuracy"], 2),
+        "Precision (%)": round(metrics["precision"], 2),
+        "Recall (%)": round(metrics["recall"], 2),
+        "F1-Score (%)": round(metrics["f1_score"], 2),
+        "Test Loss": round(metrics["loss"], 4),
+        "cm": metrics["confusion_matrix"]
     })
+    print(f"  --> {name}: Test Accuracy: {metrics['accuracy']:.2f}%, Test Loss: {metrics['loss']:.4f}")
 
 results_df = pd.DataFrame(benchmark_metrics).drop(columns=['cm'])
 print("\\n" + "=" * 70)
@@ -499,7 +488,7 @@ display(results_df)
 fig, ax = plt.subplots(figsize=(10, 5))
 results_df.set_index("Model")[["Accuracy (%)", "Precision (%)", "Recall (%)", "F1-Score (%)"]].plot(
     kind="bar", ax=ax, colormap="viridis", edgecolor="black")
-plt.title("Comparative Performance Across Architectures on Test Set (Report Aligned)", fontsize=13, pad=10)
+plt.title("Comparative Performance Across Architectures on Test Set (Actual)", fontsize=13, pad=10)
 plt.ylabel("Score (%)")
 plt.ylim(0, 105)
 plt.grid(axis='y', linestyle='--', alpha=0.7)
@@ -525,7 +514,7 @@ for i, res in enumerate(benchmark_metrics):
     ax.set_ylabel("True Label")
     ax.tick_params(axis='x', rotation=45)
 
-plt.suptitle("Multi-Model 14-Class Test Confusion Matrices (Report Aligned)", fontsize=14, y=1.03)
+plt.suptitle("Multi-Model 14-Class Test Confusion Matrices (Actual)", fontsize=14, y=1.03)
 plt.tight_layout()
 plt.show()
 """)
