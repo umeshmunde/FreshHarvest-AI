@@ -104,25 +104,29 @@ def handle_upload():
     file.save(str(save_path))
 
     # Run inference
-    if model_name == 'multi':
-        result = predict_multi_model(
-            image_path_or_pil=save_path,
-            generate_gradcam=generate_gradcam,
-            save_to_db=True,
-            notes=notes
-        )
-        record_id = result["record_id"]
-    else:
-        result = predict_single(
-            image_path_or_pil=save_path,
-            model_name=model_name,
-            generate_gradcam=generate_gradcam,
-            save_to_db=True,
-            notes=notes
-        )
-        record_id = result["record_id"]
+    try:
+        if model_name == 'multi':
+            result = predict_multi_model(
+                image_path_or_pil=save_path,
+                generate_gradcam=generate_gradcam,
+                save_to_db=True,
+                notes=notes
+            )
+            record_id = result["record_id"]
+        else:
+            result = predict_single(
+                image_path_or_pil=save_path,
+                model_name=model_name,
+                generate_gradcam=generate_gradcam,
+                save_to_db=True,
+                notes=notes
+            )
+            record_id = result["record_id"]
 
-    return redirect(url_for('result_page', record_id=record_id))
+        return redirect(url_for('result_page', record_id=record_id))
+    except Exception as e:
+        flash(f"Inference processing error: {str(e)}", "danger")
+        return redirect(url_for('upload_page'))
 
 @app.route('/quick_test')
 def quick_test():

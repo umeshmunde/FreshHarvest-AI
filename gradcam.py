@@ -67,7 +67,7 @@ class GradCAM:
 
         # Backward pass on the target class logit
         score = logits[0, target_class]
-        score.backward(retain_graph=True)
+        score.backward(retain_graph=False)
 
         if self.gradients is None or self.activations is None:
             return np.zeros((input_tensor.shape[2], input_tensor.shape[3]), dtype=np.float32)

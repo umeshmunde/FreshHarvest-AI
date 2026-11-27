@@ -43,12 +43,18 @@ def get_inference_transform():
 def get_or_load_model(architecture="efficientnet_b0", num_classes=14):
     """
     Retrieve cached model instance or load/initialize on demand.
-    Checks `models_saved/` for trained weights. If absent, initializes
-    pretrained transfer model.
+    In cloud environments with 512MB RAM (Render), keeps only 1 model in memory
+    at a time to strictly prevent Out-Of-Memory (OOM) termination.
     """
     arch = architecture.lower()
     if arch not in SUPPORTED_ARCHITECTURES:
         arch = "efficientnet_b0"
+
+    is_cloud_env = bool(os.environ.get("RENDER") or os.environ.get("SPACE_ID") or os.environ.get("PORT"))
+    if is_cloud_env and arch not in _LOADED_MODELS:
+        _LOADED_MODELS.clear()
+        import gc
+        gc.collect()
 
     if arch in _LOADED_MODELS:
         return _LOADED_MODELS[arch]
