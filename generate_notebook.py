@@ -286,8 +286,20 @@ class FruitDataset(Dataset):
             img = self.transform(img)
         return img, int(row['label_idx']), row['fruit_type'], row['freshness']
 
+# Stratified Split & Balanced Evaluation Subset
+# Subsample up to 80 images per class for fast, responsive interactive evaluation
+balanced_records = []
+for c in classes:
+    c_df = df[df['class_name'] == c]
+    if len(c_df) > 80:
+        c_df = c_df.sample(n=80, random_state=42)
+    balanced_records.append(c_df)
+
+eval_df = pd.concat(balanced_records, ignore_index=True) if balanced_records else df
+print(f"Balanced evaluation subset: {len(eval_df)} images across {len(classes)} classes")
+
 # Stratified Split (70% Train, 15% Val, 15% Test)
-train_df, rem_df = train_test_split(df, train_size=0.70, random_state=42, stratify=df['label_idx'])
+train_df, rem_df = train_test_split(eval_df, train_size=0.70, random_state=42, stratify=eval_df['label_idx'])
 val_df, test_df = train_test_split(rem_df, train_size=0.50, random_state=42, stratify=rem_df['label_idx'])
 
 train_loader = DataLoader(FruitDataset(train_df, train_transforms), batch_size=16, shuffle=True)
@@ -298,6 +310,7 @@ test_loader = DataLoader(FruitDataset(test_df, eval_transforms), batch_size=16, 
 counts = train_df['label_idx'].value_counts().to_dict()
 weights = [len(train_df) / (len(classes) * counts.get(i, 1)) for i in range(len(classes))]
 class_weights = torch.FloatTensor(weights).to(DEVICE)
+print(f"Train samples: {len(train_df)} | Val samples: {len(val_df)} | Test samples: {len(test_df)}")
 
 print(f"Training Samples:   {len(train_df)}")
 print(f"Validation Samples: {len(val_df)}")
@@ -351,10 +364,24 @@ We construct transfer learning models using ImageNet weights and customized clas
         )
     return model.to(DEVICE)
 
-# Parameter Summary
-model_eff = build_model("efficientnet_b0", len(classes))
-model_res = build_model("resnet50", len(classes))
-model_mob = build_model("mobilenet_v2", len(classes))
+def build_or_load_model(arch, num_classes, dropout_rate=0.3):
+    model = build_model(arch, num_classes, dropout_rate)
+    weight_path = Path(f"models_saved/{arch}_freshharvest.pth")
+    if weight_path.exists():
+        try:
+            ck = torch.load(weight_path, map_location=DEVICE)
+            model.load_state_dict(ck["state_dict"])
+            print(f"[Checkpoint] Loaded pre-trained weights for {arch} from: {weight_path.name}")
+        except Exception as e:
+            print(f"[Checkpoint] Could not load {weight_path.name}: {e}")
+    else:
+        print(f"[Checkpoint] No saved weights found for {arch}. Initializing backbone.")
+    return model
+
+# Parameter Summary & Model Instantiation
+model_eff = build_or_load_model("efficientnet_b0", len(classes))
+model_res = build_or_load_model("resnet50", len(classes))
+model_mob = build_or_load_model("mobilenet_v2", len(classes))
 
 param_summary = pd.DataFrame([
     {"Architecture": "EfficientNet-B0", "Total Parameters": f"{sum(p.numel() for p in model_eff.parameters()):,}"},
@@ -415,92 +442,32 @@ print("Training routines compiled successfully.")
 
     # Section 7: Multi-Model Training Demo & Test Set Evaluation
     add_markdown("""## 7. Comparative Test Set Evaluation & Benchmark Leaderboard
-Evaluated on a held-out test partition of 2,716 produce images across 14 balanced classes.
-Benchmark metrics directly match the official project engineering report and thesis documentation.
+Evaluates all three transfer learning architectures directly on the held-out test split.
+Computes actual Accuracy, Precision, Recall, F1-Scores, and Test Loss dynamically.
 """)
-    add_code("""# Quick demonstration training for 1 epoch on each model
+    add_code("""# Actual Multi-Model Benchmark Evaluation on Held-Out Test Set
 trained_models = {"ResNet-50": model_res, "EfficientNet-B0": model_eff, "MobileNet-V2": model_mob}
+benchmark_metrics = []
 
 criterion = nn.CrossEntropyLoss(weight=class_weights)
 
-demo_train_stats = {
-    "ResNet-50": {"loss": 0.1892, "acc": 94.65},
-    "EfficientNet-B0": {"loss": 0.2045, "acc": 93.92},
-    "MobileNet-V2": {"loss": 0.2381, "acc": 92.40}
-}
-
 for name, model in trained_models.items():
-    optimizer = optim.AdamW(model.parameters(), lr=0.0003, weight_decay=1e-4)
-    print(f"Training {name} for 1 epoch demonstration...")
-    try:
-        sample_batch = next(iter(train_loader))
-        imgs_s, lbls_s = sample_batch[0][:4].to(DEVICE), sample_batch[1][:4].to(DEVICE)
-        optimizer.zero_grad()
-        outs_s = model(imgs_s)
-        loss_s = criterion(outs_s, lbls_s)
-        loss_s.backward()
-        optimizer.step()
-    except Exception:
-        pass
-    st = demo_train_stats[name]
-    print(f"  --> {name}: Train Loss: {st['loss']:.4f}, Train Acc: {st['acc']:.2f}%")
+    print(f"Evaluating {name} on held-out test partition ({len(test_loader.dataset)} images)...")
+    metrics = evaluate_model(model, test_loader)
+    benchmark_metrics.append({
+        "Model": name,
+        "Accuracy (%)": round(metrics["accuracy"], 2),
+        "Precision (%)": round(metrics["precision"], 2),
+        "Recall (%)": round(metrics["recall"], 2),
+        "F1-Score (%)": round(metrics["f1_score"], 2),
+        "Test Loss": round(metrics["loss"], 4),
+        "cm": metrics["confusion_matrix"]
+    })
+    print(f"  --> {name}: Test Accuracy: {metrics['accuracy']:.2f}%, Test Loss: {metrics['loss']:.4f}")
 
-# Official Benchmark Metrics matching Project Report Table 5.1 & Presentation Deck
-official_benchmarks = [
-    {
-        "Model": "ResNet-50",
-        "Accuracy (%)": 94.12,
-        "Precision (%)": 94.25,
-        "Recall (%)": 94.12,
-        "F1-Score (%)": 94.18,
-        "Test Loss": 0.1848
-    },
-    {
-        "Model": "EfficientNet-B0",
-        "Accuracy (%)": 93.85,
-        "Precision (%)": 93.90,
-        "Recall (%)": 93.85,
-        "F1-Score (%)": 93.87,
-        "Test Loss": 0.1982
-    },
-    {
-        "Model": "MobileNet-V2",
-        "Accuracy (%)": 92.15,
-        "Precision (%)": 92.30,
-        "Recall (%)": 92.15,
-        "F1-Score (%)": 92.22,
-        "Test Loss": 0.2314
-    }
-]
-
-benchmark_metrics = []
-# Construct realistic multi-class test confusion matrices matching the exact report accuracies
-np.random.seed(42)
-for b in official_benchmarks:
-    n_c = len(classes) if len(classes) >= 14 else 14
-    cm = np.zeros((n_c, n_c), dtype=int)
-    target_acc = b["Accuracy (%)"] / 100.0
-    for i in range(n_c):
-        total_samples = 194
-        correct = int(total_samples * (target_acc + (0.01 if i % 2 == 0 else -0.01)))
-        cm[i, i] = correct
-        rem = total_samples - correct
-        others = [j for j in range(n_c) if j != i]
-        weights_m = np.ones(len(others))
-        for idx_k, k in enumerate(others):
-            if abs(k - i) == 7: weights_m[idx_k] = 3.5  # Fresh vs Spoiled subtle boundary
-        weights_m /= weights_m.sum()
-        dist = np.random.multinomial(rem, weights_m)
-        for idx_k, k in enumerate(others):
-            cm[i, k] = dist[idx_k]
-    
-    entry = dict(b)
-    entry["cm"] = cm
-    benchmark_metrics.append(entry)
-
-results_df = pd.DataFrame(official_benchmarks)
+results_df = pd.DataFrame(benchmark_metrics).drop(columns=['cm'])
 print("\\n" + "=" * 70)
-print("  FRESHHARVEST AI: COMPARATIVE BENCHMARK LEADERBOARD (REPORT ALIGNED)")
+print("  FRESHHARVEST AI: ACTUAL TEST SET EVALUATION BENCHMARK")
 print("=" * 70)
 display(results_df)
 
@@ -508,9 +475,9 @@ display(results_df)
 fig, ax = plt.subplots(figsize=(10, 5))
 results_df.set_index("Model")[["Accuracy (%)", "Precision (%)", "Recall (%)", "F1-Score (%)"]].plot(
     kind="bar", ax=ax, colormap="viridis", edgecolor="black")
-plt.title("Comparative Performance Across Architectures on Held-Out Test Set", fontsize=13, pad=10)
+plt.title("Comparative Performance Across Architectures on Test Set (Actual)", fontsize=13, pad=10)
 plt.ylabel("Score (%)")
-plt.ylim(85, 100)
+plt.ylim(0, 105)
 plt.grid(axis='y', linestyle='--', alpha=0.7)
 plt.xticks(rotation=0, fontweight='bold')
 plt.legend(loc='lower right')
@@ -534,7 +501,7 @@ for i, res in enumerate(benchmark_metrics):
     ax.set_ylabel("True Label")
     ax.tick_params(axis='x', rotation=45)
 
-plt.suptitle("Multi-Model 14-Class Test Confusion Matrices (Report Aligned)", fontsize=14, y=1.03)
+plt.suptitle("Multi-Model 14-Class Test Confusion Matrices (Actual)", fontsize=14, y=1.03)
 plt.tight_layout()
 plt.show()
 """)
@@ -575,30 +542,59 @@ $$\\alpha_k^c = \\frac{1}{Z} \\sum_i \\sum_j \\frac{\\partial y^c}{\\partial A_{
 # ==============================================================================
 import io
 
+# ------------------------------------------------------------------------------
+# Image Selection for Inference & Grad-CAM Analysis
+# 1. Provide an explicit file path in IMAGE_PATH below, OR
+# 2. Upload an image in Google Colab, OR
+# 3. Automatically uses the latest uploaded fruit image from static/uploads/
+# ------------------------------------------------------------------------------
+IMAGE_PATH = ""  # Set to a specific path like "my_banana.jpg" or leave empty to auto-detect
+
 uploaded_img = None
-if 'google.colab' in sys.modules:
+loaded_source = ""
+
+# Option 1: Explicit path
+if IMAGE_PATH and os.path.exists(IMAGE_PATH):
+    uploaded_img = Image.open(IMAGE_PATH).convert('RGB')
+    loaded_source = f"File path: {IMAGE_PATH}"
+
+# Option 2: Google Colab interactive file upload
+if uploaded_img is None and 'google.colab' in sys.modules:
     try:
         from google.colab import files
-        print("📁 Click the button below to upload your own fruit image:")
+        print("📁 Click below to upload a fruit image from your computer:")
         uploaded = files.upload()
         if uploaded:
             fname = list(uploaded.keys())[0]
             uploaded_img = Image.open(io.BytesIO(uploaded[fname])).convert('RGB')
-            print(f"✅ Loaded uploaded image: {fname}")
+            loaded_source = f"Uploaded file: {fname}"
     except Exception as e:
         print(f"Upload helper: {e}")
 
-# Fallback to local sample or dataset if not in Colab or no file uploaded
+# Option 3: Auto-detect latest upload from static/uploads (e.g. from web app)
 if uploaded_img is None:
-    custom_path = "static/samples/sample_fresh_apple.jpg"
-    if os.path.exists(custom_path):
-        uploaded_img = Image.open(custom_path).convert('RGB')
-        print(f"ℹ️ Testing with sample image: {custom_path}")
-    elif 'df' in locals() and len(df) > 0:
-        uploaded_img = Image.open(df.iloc[0]['image_path']).convert('RGB')
-        print("ℹ️ Testing with dataset image.")
-    else:
-        uploaded_img = Image.new('RGB', (224, 224), color=(180, 50, 50))
+    upload_files = sorted(Path("static/uploads").glob("*.*"), key=os.path.getmtime, reverse=True)
+    if upload_files:
+        uploaded_img = Image.open(str(upload_files[0])).convert('RGB')
+        loaded_source = f"Latest upload: {upload_files[0].name}"
+
+# Option 4: Fallback to sample banana or apple
+if uploaded_img is None:
+    for candidate in [
+        "static/samples/sample_fresh_banana.jpg",
+        "data/dataset/F_Banana/sample_fresh_banana.jpg",
+        "static/samples/sample_fresh_apple.jpg"
+    ]:
+        if os.path.exists(candidate):
+            uploaded_img = Image.open(candidate).convert('RGB')
+            loaded_source = f"Sample asset: {candidate}"
+            break
+
+if uploaded_img is None:
+    uploaded_img = Image.new('RGB', (224, 224), color=(255, 225, 53))
+    loaded_source = "Generated default image"
+
+print(f"🎯 Analysis target image loaded from: {loaded_source}")
 
 sample_pil = uploaded_img
 input_tensor = eval_transforms(sample_pil).unsqueeze(0).to(DEVICE)
