@@ -168,7 +168,21 @@ class FruitFreshnessModel(nn.Module):
             classes=classes,
             pretrained=False
         )
-        model.load_state_dict(checkpoint["state_dict"])
+        
+        raw_sd = checkpoint.get("state_dict", checkpoint)
+        # Adapt state_dict keys: handle both with and without 'backbone.' prefix
+        model_keys = set(model.state_dict().keys())
+        first_model_key = next(iter(model_keys))
+        first_ckpt_key = next(iter(raw_sd.keys()))
+
+        if first_model_key.startswith("backbone.") and not first_ckpt_key.startswith("backbone."):
+            adapted_sd = {f"backbone.{k}": v for k, v in raw_sd.items()}
+        elif not first_model_key.startswith("backbone.") and first_ckpt_key.startswith("backbone."):
+            adapted_sd = {k.replace("backbone.", ""): v for k, v in raw_sd.items()}
+        else:
+            adapted_sd = raw_sd
+
+        model.load_state_dict(adapted_sd)
         model.to(device)
         model.eval()
         return model
